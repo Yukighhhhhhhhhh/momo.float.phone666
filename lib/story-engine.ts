@@ -144,24 +144,32 @@ function escapeTagName(tag: string): string {
   return tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function stripContextExcludedTags(text: string, excludedTags?: string): string {
+async function prepareStoryHistory(history: StoryMessage[], excludedTags?: string, signal?: AbortSignal) {
+  // Compile once per request. Long branches can contain thousands of paragraphs:
+  // give touch input and the stop button time between slices without trimming history.
   const tags = Array.from(new Set((excludedTags ?? DEFAULT_STORY_CONTEXT_EXCLUDED_TAGS).split(",").map(t => t.trim()).filter(Boolean)));
-  if (tags.length === 0) return text;
-
   const tagAlternation = tags.map(escapeTagName).join("|");
-  const rx = new RegExp(`<(${tagAlternation})>[\\s\\S]*?<\\/\\1>`, "gi");
-  return text.replace(rx, "").replace(/\n{3,}/g, "\n\n").trim();
-}
-
-function toHistoryMessage(message: StoryMessage, contextExcludedTags?: string): ChatMessage {
-  return {
-    id: message.id,
-    sessionId: message.sessionId,
-    role: message.contextRole || message.role,
-    content: stripContextExcludedTags(message.imageRef && (message.contextRole || message.role) === "user" ? formatStoryImageInput(message.rawContent) : message.rawContent, contextExcludedTags),
-    status: "sent",
-    createdAt: message.createdAt,
-  };
+  const rx = tags.length ? new RegExp(`<(${tagAlternation})>[\\s\\S]*?<\\/\\1>`, "gi") : null;
+  const result: ChatMessage[] = [];
+  let started = performance.now();
+  for (const message of history) {
+    const role = message.contextRole || message.role;
+    const text = message.imageRef && role === "user" ? formatStoryImageInput(message.rawContent) : message.rawContent;
+    result.push({
+      id: message.id,
+      sessionId: message.sessionId,
+      role,
+      content: rx ? text.replace(rx, "").replace(/\n{3,}/g, "\n\n").trim() : text,
+      status: "sent",
+      createdAt: message.createdAt,
+    });
+    if (result.length % 16 === 0 && performance.now() - started >= 5) {
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      throwIfAborted(signal);
+      started = performance.now();
+    }
+  }
+  return result;
 }
 
 function resolveStoryConfigs(characterId: string): {
@@ -377,7 +385,7 @@ async function buildStoryPromptMessages(
     .filter((item): item is NonNullable<typeof item> => Boolean(item));
   const effectiveWorldBooks = mergeParticipantWorldBooks(worldBooks, participantCharacters.map((item) => item.id));
   const isEnsemble = participantCharacters.length > 1;
-  const historyMessages = history.map((message) => toHistoryMessage(message, contextExcludedTags));
+  const historyMessages = await prepareStoryHistory(history, contextExcludedTags, signal);
   const memConfig = loadMemoryConfig();
   const independent = storyMemory?.independent ?? sourceSession?.independentStory ?? false;
   const openingSnapshot = independent ? storyMemory?.openingRecentMemory ?? sourceSession?.openingRecentMemory : undefined;

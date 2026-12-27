@@ -1231,17 +1231,29 @@ function normalizeLegacyTextToolHistory(messages: ChatMessage[]): {
     items: ChatMessage[];
     changedMessages: ChatMessage[];
 } {
-    const byId = new Map(messages.map(message => [message.id, message]));
+    // Ordinary text, media and native calls never participate in this migration.
+    // Keep the full array in its original order and only sort legacy candidates.
+    const sorted = messages.filter(m =>
+        (m.mediaType === "tool_result" && !m.nativeToolResult && (m.role === "user" || m.role === "assistant"))
+        || (m.mediaType === "tool_notice" && m.role === "assistant")
+    );
+    if (!sorted.length) return { items: messages, changedMessages: [] };
+    sorted.sort(compareChatMessages);
+    const notices = new Map<string, ChatMessage[]>();
+    for (const m of sorted) {
+        if (m.mediaType !== "tool_notice" || !m.responseBatchId) continue;
+        let group = notices.get(m.sessionId);
+        if (!group) notices.set(m.sessionId, group = []);
+        group.push(m);
+    }
     const changed = new Map<string, ChatMessage>();
     const added: ChatMessage[] = [];
-    const sorted = [...messages].sort(compareChatMessages);
 
     for (const original of sorted) {
-        const current = byId.get(original.id) || original;
+        const current = changed.get(original.id) || original;
 
         if (current.role === "user" && current.mediaType === "tool_result" && !current.nativeToolResult) {
             const normalized = { ...current, role: "tool" as const };
-            byId.set(current.id, normalized);
             changed.set(current.id, normalized);
             continue;
         }
@@ -1251,13 +1263,10 @@ function normalizeLegacyTextToolHistory(messages: ChatMessage[]): {
         if (!directiveText) continue;
 
         const currentTime = parseIsoTime(current.createdAt);
-        const candidateCopies = sorted
-            .map(message => byId.get(message.id) || message)
+        const candidateCopies = (notices.get(current.sessionId) ?? [])
             .filter(message => {
                 if (
-                    message.sessionId !== current.sessionId
-                    || message.role !== "assistant"
-                    || message.mediaType !== "tool_notice"
+                    changed.has(message.id)
                     || !message.rawResponseText
                 ) return false;
                 if (message.rawResponseText === current.content) return true;
@@ -1301,7 +1310,6 @@ function normalizeLegacyTextToolHistory(messages: ChatMessage[]): {
             rawResponseText: undefined,
             order: nextOrder,
         };
-        byId.set(current.id, normalizedCall);
         changed.set(current.id, normalizedCall);
 
         for (const copy of matchingCopies) {
@@ -1310,13 +1318,12 @@ function normalizeLegacyTextToolHistory(messages: ChatMessage[]): {
                 mediaType: undefined,
                 responseBatchId,
             };
-            byId.set(copy.id, normalizedCopy);
             changed.set(copy.id, normalizedCopy);
         }
     }
 
     for (const original of sorted) {
-        const current = byId.get(original.id) || original;
+        const current = changed.get(original.id) || original;
         if (
             current.role !== "assistant"
             || current.mediaType !== "tool_notice"
@@ -1326,17 +1333,12 @@ function normalizeLegacyTextToolHistory(messages: ChatMessage[]): {
         const directiveText = extractTextToolDirectiveText(current.rawResponseText);
         if (!directiveText) continue;
 
-        const batchCopies = sorted
-            .map(message => byId.get(message.id) || message)
+        const batchCopies = (notices.get(current.sessionId) ?? [])
             .filter(message =>
-                message.sessionId === current.sessionId
-                && message.responseBatchId === current.responseBatchId
-                && message.role === "assistant"
-                && message.mediaType === "tool_notice"
+                !changed.has(message.id) && message.responseBatchId === current.responseBatchId
             );
         for (const copy of batchCopies) {
             const normalizedCopy: ChatMessage = { ...copy, mediaType: undefined };
-            byId.set(copy.id, normalizedCopy);
             changed.set(copy.id, normalizedCopy);
         }
 
@@ -1359,12 +1361,11 @@ function normalizeLegacyTextToolHistory(messages: ChatMessage[]): {
             senderName: current.senderName,
         };
         added.push(toolCall);
-        byId.set(toolCall.id, toolCall);
         changed.set(toolCall.id, toolCall);
     }
 
     return {
-        items: [...messages.map(message => byId.get(message.id) || message), ...added],
+        items: changed.size ? messages.map(message => changed.get(message.id) || message).concat(added) : messages,
         changedMessages: [...changed.values()],
     };
 }

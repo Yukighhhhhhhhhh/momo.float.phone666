@@ -2827,12 +2827,15 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
   // 在触摸开始时已快照，事后改无效——唯一可靠的办法是在拖拽激活期间用
   // non-passive touchmove 阻止默认行为，浏览器就无法启动滚动接管。iOS 不受影响。
   useEffect(() => {
+    // A non-passive document listener forces even unrelated app scrolls to
+    // wait for the main thread. Only desktop icons/dock can start this drag.
+    if (activeApp) return;
     const blockScrollWhileDragging = (event: TouchEvent) => {
       if (editDragRef.current?.active && event.cancelable) event.preventDefault();
     };
     document.addEventListener("touchmove", blockScrollWhileDragging, { passive: false });
     return () => document.removeEventListener("touchmove", blockScrollWhileDragging);
-  }, []);
+  }, [activeApp]);
 
   function activateDrag(e: React.PointerEvent) {
     activateDragAt(e.pointerId, e.clientX, e.clientY);

@@ -1,5 +1,6 @@
 import {facingVisibleSegments} from "./facing-reply-format";
 import Dexie from "dexie";
+import { readStoragePages } from "./read-storage-pages";
 import { formatChatTimestamp } from "./llm-prompt-assembler";
 import { hydrateKvDb, kvGet, kvSet, registerKvMigration } from "./kv-db";
 import type { StoryAppearance, StoryAppearanceMode, StoryChromeAppearance, StoryReadingPanelMode } from "./story-appearance";
@@ -862,7 +863,7 @@ async function readStoryStorage(): Promise<void> {
   try { await hydrateKvDb(); } catch { /* KV 失败不阻塞 IndexedDB 剧情消息 */ }
   const [sessions, messages] = await Promise.all([
     storyDb.sessions.toArray().catch(() => []),
-    storyDb.messages.toArray().catch(() => []),
+    readStoragePages(storyDb.messages, row => row.id, 128).catch(() => []),
   ]);
   _messagesCache = messages;
   const normalized = normalizeStorySessions(sessions);
