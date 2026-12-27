@@ -27,6 +27,7 @@ import { ReversePhoneLayer } from "@/components/checkphone/reverse-phone-layer";
 const ReversePhoneApp = dynamic(() => import("@/components/checkphone/reverse-phone-app").then(module => module.ReversePhoneApp), { ssr: false });
 const ReversePhoneInvitation = dynamic(() => import("@/components/checkphone/reverse-phone-invitation").then(module => module.ReversePhoneInvitation), { ssr: false });
 const ReversePhoneNotice = dynamic(() => import("@/components/checkphone/reverse-phone-notice").then(module => module.ReversePhoneNotice), { ssr: false });
+import { useDisabledApps } from "@/components/optional-apps";
 import ChatMusicPanel, { ListeningStatus } from "@/components/music/chat-music-panel";
 import { applyListeningRoomReply } from "@/lib/listen-together";
 import { EmojiPanel, StickerPanel } from "./emoji-panel";
@@ -788,6 +789,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
         [isGroup, stickerCharacterIds, characterId],
     );
     const suggestEnabled = stickerSuggestionsEnabled && !composing && roomVisible && !inputLocked && !panelOpen && !suggestClosed && inputText.trim().length > 0;
+    const musicAvailable = !useDisabledApps().has("music");
     const plusMenuItems = [
         ...(isIMessage ? [{icon:<MessageCircle size={22}/>, label:storyEntryEnabled ? "剧情入口" : "线下模式", onClick:onToggleOfflineMode}] : []),
         ...(!isGroup ? [{ icon: <PhoneCall size={22} />, label: "他来查岗", onClick: onReversePhone }] : []),
@@ -800,7 +802,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="5" width="20" height="14" rx="2" /><line x1="2" y1="10" x2="22" y2="10" /></svg>, label: "红包", onClick: () => onOpenRichModal("red_packet") },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><text x="12" y="16" textAnchor="middle" fontSize="12" fill="var(--c-text)" stroke="none">¥</text></svg>, label: "转账", onClick: () => onOpenRichModal(isGroup ? "transfer_target" : "transfer") },
         { icon: <Gift size={22} strokeWidth={1.5} color="var(--c-text)" />, label: "礼物", onClick: () => onOpenRichModal("gift") },
-        { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6" /><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" /></svg>, label: "一起听", onClick: () => onOpenRichModal("listening" as any) },
+        ...(musicAvailable ? [{ icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6" /><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" /></svg>, label: "一起听", onClick: () => onOpenRichModal("listening" as any) }] : []),
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>, label: "位置", onClick: () => onOpenRichModal("location") },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" /><line x1="8" y1="22" x2="16" y2="22" /></svg>, label: "语音条", onClick: () => onOpenRichModal("voice_msg") },
         ...customPlusActions.map(action => ({
@@ -1221,6 +1223,8 @@ export function ChatRoom({ roomVisible = true, session, onBack, onDeleted, onUse
         return chars.find(c => c.id === session.contactId) || null;
     });
     const [showMusicPanel, setShowMusicPanel] = useState(false);
+    const musicInstalled = !useDisabledApps().has("music");
+    useEffect(() => { if (!musicInstalled) setShowMusicPanel(false); }, [musicInstalled]);
     const [isGenerating, setIsGenerating] = useState(false);
     const [offlineMode, setOfflineMode] = useState(false);
     const [theaterMode, setTheaterMode] = useState(() => kvGet(CHAT_THEATER_MODE_PREFIX + session.id) === "1");
@@ -1587,8 +1591,14 @@ export function ChatRoom({ roomVisible = true, session, onBack, onDeleted, onUse
     }, [selectStoredMessageWindow]);
 
     const syncMessagesFromStorage = useCallback(() => {
-        applyStoredMessageWindow(loadChatMessages(session.id));
-    }, [applyStoredMessageWindow, session.id]);
+        // Read the visible tail plus a sentinel. A large import may move the
+        // anchor outside this page; only then fall back to the complete history.
+        const limit = Math.max(INITIAL_LOAD, visibleMessagesRef.current.length) + LOAD_MORE_COUNT + 1;
+        const page = loadChatMessages(session.id, inspection ? undefined : limit);
+        const first = visibleMessagesRef.current.find(msg => !isTransientMessage(msg));
+        const needsAnchor = !inspection && page.length === limit && first && page.findIndex(msg => msg.id === first.id) <= 0;
+        applyStoredMessageWindow(needsAnchor ? loadChatMessages(session.id) : page);
+    }, [applyStoredMessageWindow, session.id, !!inspection]);
 
     const closeContextMenu = () => {
         setActiveMessageId(null);
@@ -2165,8 +2175,8 @@ export function ChatRoom({ roomVisible = true, session, onBack, onDeleted, onUse
             setFirstRenderedId(start ? messages[start].id : null);
             return;
         }
-        const allMsgs = loadChatMessages(session.id);
         const currentCount = messages.length;
+        const allMsgs = loadChatMessages(session.id, currentCount + LOAD_MORE_COUNT + 1);
         const nextCount = Math.min(currentCount + LOAD_MORE_COUNT, allMsgs.length);
         if (nextCount <= currentCount) {
             hasMoreRef.current = false;
@@ -7591,8 +7601,8 @@ export function ChatRoom({ roomVisible = true, session, onBack, onDeleted, onUse
                 wrapperRef.current.parentElement,
             )}
 
-            {!inspection && !offlineMode && <ListeningStatus sessionId={session.id} name={session.isGroup ? session.groupName || "群聊" : character?.name || "对方"} avatar={effectiveCharacterAvatar || undefined} onOpen={() => setShowMusicPanel(true)} />}
-            {showMusicPanel && !inspection && wrapperRef.current?.parentElement && createPortal(
+            {musicInstalled && !inspection && !offlineMode && <ListeningStatus sessionId={session.id} name={session.isGroup ? session.groupName || "群聊" : character?.name || "对方"} avatar={effectiveCharacterAvatar || undefined} onOpen={() => setShowMusicPanel(true)} />}
+            {musicInstalled && showMusicPanel && !inspection && wrapperRef.current?.parentElement && createPortal(
                 <ChatMusicPanel sessionId={session.id} characterId={session.contactId}
                     name={session.isGroup ? session.groupName || "群聊" : character?.name || "对方"}
                     avatar={effectiveCharacterAvatar || undefined} onClose={() => setShowMusicPanel(false)} />,

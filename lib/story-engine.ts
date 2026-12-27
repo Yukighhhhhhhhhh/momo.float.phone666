@@ -21,7 +21,7 @@ import { buildCalendarScheduleMarker, getCurrentCalendarScheduleForPrompt } from
 import { getWeekStartIso } from "./calendar-utils";
 import { parseStoryResponse } from "./story-parser";
 import { STORY_PARSER_VERSION } from "./story-parser";
-import { loadStorySessions, loadStoryMessages, replaceStoryMessages, resolveActiveStorySchemes, type StoryCharacterSettings, type StoryGlobalSettings, type StoryIllustration, type StoryMessage } from "./story-storage";
+import { loadStorySessions, loadStoryMessages, saveStoryRenderBatch, resolveActiveStorySchemes, type StoryCharacterSettings, type StoryGlobalSettings, type StoryIllustration, type StoryMessage } from "./story-storage";
 import { buildStoryIllustrationMessages, readStoryIllustration, storyIllustrationSettingsForRound, stripStoryIllustrationBlock } from "./story-illustration";
 import type { ChatMessage } from "./chat-storage";
 import { MacroEngine } from "./macro-engine";
@@ -567,9 +567,11 @@ export async function previewStoryPromptPayload(
   };
 }
 
-export function rebuildStorySessionRenderCache(characterId: string, sessionId: string, options?: { sessionFoldTags?: string }): StoryMessage[] {
-  const { regexSignature, parserVersion } = getStoryRenderSignature(characterId);
-  const { regexes, summaryTag } = resolveStoryConfigs(characterId);
+export async function rebuildStorySessionRenderCache(characterId: string, sessionId: string, options?: {
+  sessionFoldTags?: string; staleOnly?: boolean; cancelled?: () => boolean;
+}): Promise<StoryMessage[]> {
+  const { regexes, summaryTag, regexSignature } = resolveStoryConfigs(characterId);
+  const parserVersion = STORY_PARSER_VERSION;
   const effectiveFoldTags = options?.sessionFoldTags?.trim() || DEFAULT_STORY_FOLD_TAGS;
 
   const character = loadCharacters().find((c) => c.id === characterId);
@@ -577,7 +579,7 @@ export function rebuildStorySessionRenderCache(characterId: string, sessionId: s
   const userIdentity=sourceSession?.facingIdentity!==undefined?sourceSession.facingIdentity:resolveUserIdentity(characterId,"story");
   const macroEngine = new MacroEngine(character?.name ?? "", userIdentity?.name ?? "用户");
 
-  const rebuilt = loadStoryMessages(sessionId).map((message) => {
+  function render(message: StoryMessage): StoryMessage {
     if (message.role !== "assistant") {
       return {
         ...message,
@@ -599,7 +601,22 @@ export function rebuildStorySessionRenderCache(characterId: string, sessionId: s
       regexSignature,
       parserVersion,
     };
-  });
-  replaceStoryMessages(sessionId, rebuilt);
-  return rebuilt;
+  }
+
+  const messages = loadStoryMessages(sessionId);
+  // Refresh the visible tail first and yield between slices on the main thread.
+  let offset = messages.length;
+  while (offset > 0 && !options?.cancelled?.()) {
+    const start = performance.now();
+    const batch = [];
+    do {
+      const before = messages[--offset];
+      if (options?.staleOnly && (before.role !== "assistant" ||
+        (before.renderedContent != null && before.regexSignature === regexSignature && before.parserVersion === parserVersion))) continue;
+      batch.push({ offset, before, after: render(before) });
+    } while (offset > 0 && batch.length < 24 && performance.now() - start < 5);
+    if (batch.length) saveStoryRenderBatch(sessionId, batch);
+    if (offset > 0) await new Promise<void>(resolve => setTimeout(resolve, 0));
+  }
+  return loadStoryMessages(sessionId);
 }

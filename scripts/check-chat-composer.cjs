@@ -53,6 +53,7 @@ async function main(){
  const composerSource=roomSource.slice(roomSource.indexOf('const ChatTextInputBar ='),roomSource.indexOf('const OfflineTextInputBar ='));
  const module={exports:{}};
  const sandbox={module,exports:module.exports,require,console,setTimeout,clearTimeout,window,document,requestAnimationFrame,ResizeObserver,...React,...require('lucide-react'),useChatComposerViewport,
+ useDisabledApps:load('components/optional-apps.tsx').useDisabledApps,
  usePerformanceSettings:load('components/use-performance-settings.ts').usePerformanceSettings,ChatPluginSlot:load('components/chat/chat-plugin-slot.tsx').ChatPluginSlot,
  shouldSendChatInputOnEnter:load('lib/chat-input-keyboard.ts').shouldSendChatInputOnEnter,
  getCustomChatPlusPresentation:action=>action.presentation||'panel',StickerSearchSuggest:load('components/chat/sticker-search-suggest.tsx').StickerSearchSuggest,EmojiPanel:()=>React.createElement('div',{'data-fixture':'emoji'}),StickerPanel:()=>React.createElement('div',{'data-fixture':'sticker'})};

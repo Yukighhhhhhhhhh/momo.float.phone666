@@ -1304,7 +1304,7 @@ export function StoryApp({ onClose }: StoryAppProps) {
     }
     const { regexSignature, parserVersion } = signature;
     const hasStaleMessage = activeAssistantMessages.some((message) => (
-      !message.renderedContent
+      message.renderedContent == null
       || message.regexSignature !== regexSignature
       || message.parserVersion !== parserVersion
     ));
@@ -1318,11 +1318,13 @@ export function StoryApp({ onClose }: StoryAppProps) {
     let timeoutId: number | null = null;
     let idleId: number | null = null;
 
-    const runRefresh = () => {
+    const runRefresh = async () => {
       if (cancelled) return;
       let rebuilt: StoryMessage[];
       try {
-        rebuilt = rebuildStorySessionRenderCache(activeCharacterId, currentSession.id, { sessionFoldTags: currentSession.foldTags });
+        rebuilt = await rebuildStorySessionRenderCache(activeCharacterId, currentSession.id, {
+          sessionFoldTags: currentSession.foldTags, staleOnly: true, cancelled: () => cancelled,
+        });
       } catch {
         if (cacheRefreshKeyRef.current === refreshKey) cacheRefreshKeyRef.current = null;
         return;
@@ -2433,9 +2435,13 @@ export function StoryApp({ onClose }: StoryAppProps) {
             setSettingsOpen(false);
             setCssModalOpen(true);
           }}
-          onRebuildCache={() => {
+          onRebuildCache={async () => {
+            const cancelled = () => !mountedRef.current || activeSessionIdRef.current !== currentSession.id;
             try {
-              const rebuilt = rebuildStorySessionRenderCache(activeCharacterId, currentSession.id, { sessionFoldTags: currentSession.foldTags });
+              const rebuilt = await rebuildStorySessionRenderCache(activeCharacterId, currentSession.id, {
+                sessionFoldTags: currentSession.foldTags, cancelled,
+              });
+              if (cancelled()) return;
               setMessages(rebuilt);
               setStorageVersion((value) => value + 1);
               alert(`缓存重建完成，${rebuilt.length} 条消息已更新`);

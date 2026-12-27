@@ -827,6 +827,9 @@ const messagePositionsBySession = new Map<string, number[]>();
 // place, so cache positions, never a stale copy of the message.
 const previewPositions = new Map<string, number>();
 const needsSessionSort = new Set<string>();
+// Preserve insertion order for the legacy comparator (mixed order/timestamp).
+// Cache positions only, so content edits are immediately visible.
+const sortedPositions = new Map<string, number[]>();
 function indexMessage(message: ChatMessage, index: number) {
     let positions = messagePositionsBySession.get(message.sessionId);
     if (!positions) messagePositionsBySession.set(message.sessionId, positions = []);
@@ -836,6 +839,7 @@ function indexMessage(message: ChatMessage, index: number) {
     if (order === null || (positions.length && (_messagesCache[positions[positions.length - 1]].order ?? Infinity) >= order)) {
         needsSessionSort.add(message.sessionId);
     }
+    sortedPositions.delete(message.sessionId);
     positions.push(index);
     if (!isSessionPreviewCandidate(message)) return;
     const previous = previewPositions.get(message.sessionId);
@@ -849,6 +853,7 @@ function ensureMessageIndex() {
     messagePositionsBySession.clear();
     previewPositions.clear();
     needsSessionSort.clear();
+    sortedPositions.clear();
     _messagesCache.forEach(indexMessage);
     indexedMessages = _messagesCache;
     indexedMessageCount = _messagesCache.length;
@@ -866,7 +871,7 @@ function replaceCachedMessage(index: number, message: ChatMessage) {
     const previous = _messagesCache[index];
     _messagesCache[index] = message;
     if (indexedMessages !== _messagesCache || indexedMessageCount !== _messagesCache.length) return;
-    if (previous.sessionId !== message.sessionId || previous.order !== message.order || previous.createdAt !== message.createdAt) {
+    if (previous.id !== message.id || previous.sessionId !== message.sessionId || previous.order !== message.order || previous.createdAt !== message.createdAt) {
         indexedMessages = undefined;
         return;
     }
@@ -883,10 +888,14 @@ function replaceCachedMessage(index: number, message: ChatMessage) {
 
 function getSortedSessionMessages(sessionId: string, limit?: number): ChatMessage[] {
     ensureMessageIndex();
-    const positions = messagePositionsBySession.get(sessionId) ?? [];
+    let positions = messagePositionsBySession.get(sessionId) ?? [];
     if (needsSessionSort.has(sessionId)) {
-        const sorted = positions.map(index => _messagesCache[index]).sort(compareChatMessages);
-        return limit && limit < sorted.length ? sorted.slice(-limit) : sorted;
+        let sorted = sortedPositions.get(sessionId);
+        if (!sorted) {
+            sorted = positions.slice().sort((a,b) => compareChatMessages(_messagesCache[a], _messagesCache[b]));
+            sortedPositions.set(sessionId, sorted);
+        }
+        positions = sorted;
     }
     const page = limit && limit < positions.length ? positions.slice(-limit) : positions;
     return page.map(index => _messagesCache[index]);

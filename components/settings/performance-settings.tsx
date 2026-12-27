@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { OptionalApps } from "../optional-apps";
 import { FrameSample } from "./frame-sample";
 import { usePerformanceSettings } from "../use-performance-settings";
 import { Gauge, ChevronRight, HardDrive, Loader2, Sparkles, Sticker } from "lucide-react";
@@ -82,6 +83,7 @@ export function PerformanceSettings({ onOpenData }: { onOpenData: () => void }) 
         <p className="menu-group-desc">联想开关适用于所有私聊和群聊。键盘自身的候选词和表情由系统输入法控制。</p>
       </section>
 
+      <OptionalApps />
       <FrameSample />
 
       <section>
