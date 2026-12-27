@@ -1080,10 +1080,18 @@ export function StoryApp({ onClose }: StoryAppProps) {
     const node = scrollRef.current;
     if (!node) return;
     const sessionChanged = prevScrollSessionRef.current !== activeSessionId;
-    const shouldStickToBottom = sessionChanged || (autoBottomLockRef.current && messages.length > prevMsgCountRef.current);
+    const previousCount = prevMsgCountRef.current;
+    const added = messages.length - previousCount;
     prevScrollSessionRef.current = activeSessionId;
     prevMsgCountRef.current = messages.length;
-    if (!shouldStickToBottom || loadMoreRestoreRef.current) return;
+    if (loadMoreRestoreRef.current || (!sessionChanged && added <= 0)) return;
+    if (!sessionChanged && (manualScrollRef.current || !autoBottomLockRef.current)) {
+      // While reading above the tail, don't evict the first visible paragraph
+      // when the reply replaces the generating bubble. Keeping scrollTop alone
+      // would still advance the text by one row without browser scroll anchoring.
+      setVisibleMessageCount(count => Math.max(count, Math.min(previousCount, count) + added));
+      return;
+    }
     autoBottomLockRef.current = true;
     scrollStoryToBottom();
   }, [messages.length, activeSessionId, scrollStoryToBottom]);
